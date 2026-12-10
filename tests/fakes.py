@@ -177,6 +177,7 @@ class FakeBackend:
         self.connect_delay_s = 0.0
         self.calls: list[tuple[str, float, str | None]] = []  # (kind, monotonic, address)
         self.links: list[FakeLink] = []
+        self.connect_timeouts: list[float] = []
         self.violations: list[str] = []
         self._scans = 0
 
@@ -198,6 +199,7 @@ class FakeBackend:
 
     async def connect(self, adv: Advertisement, *, timeout_s: float, on_disconnect: Callable[[], None]) -> FakeLink:
         self.calls.append(("connect", time.monotonic(), adv.address))
+        self.connect_timeouts.append(timeout_s)
         if self.scanning:
             self.violations.append("connect during scan")
             raise ConnectError("Operation already in progress", in_progress=True)

@@ -7,6 +7,7 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Added
 
 - **`solarlife.client.read_device()` of 0.3, for tsOS 2026** (branch `release/2026` only). tsOS 2026 reads the controller with mqttutil, which calls `solarlife.client.read_device()` and publishes the returned dict. The function is back with the same arguments, keys (`"Battery voltage (V)"`), values and `RuntimeError("No SolarLife devices found during scan.")`, on top of the daemon's backend and session: it scans passively where BlueZ offers it, finds a device given by address with that scan, and raises when a block cannot be read instead of returning it partially or empty (tsOS-base#61).
+- **`read_device()` holds the connection between calls** (branch `release/2026` only), as the daemon does: while the station's 2.4 GHz access point is up, opening a connection mostly fails, but an open one is stable. The first call connects, later calls reuse the link and only connect again when it dropped or another address is asked for. A failed connect is retried with the daemon's jittered backoff and a fresh scan, and a call gives up after 50 s, since mqttutil runs its tasks one after another. The link is closed at exit and on SIGTERM (tsOS-base#61).
 
 ## [1.1.1] - 2026-11-24
 
