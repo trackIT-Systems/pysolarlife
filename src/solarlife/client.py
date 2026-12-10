@@ -24,9 +24,9 @@ import asyncio
 import atexit
 import concurrent.futures
 import logging
+import os
 import random
 import signal
-import sys
 import threading
 import time
 from collections.abc import Callable
@@ -34,7 +34,7 @@ from collections.abc import Callable
 from solarlife.ble import Advertisement, BleBackend
 from solarlife.ble.bleak_backend import BleakBackend
 from solarlife.config import BleConfig
-from solarlife.errors import ConnectError, SolarlifeError, TransactionTimeout
+from solarlife.errors import ConnectError, NotConnectedError, SolarlifeError, TransactionTimeout
 from solarlife.manager import Backoff
 from solarlife.protocol import ResultContainer
 from solarlife.registers import PARAMETERS, STATUS
@@ -139,20 +139,31 @@ class _Reader:
             if self.session is not None and not self.connected:
                 logger.info("Lost the connection to %s, connecting again", self.device.address)
                 await self.close()
-            if self.session is None:
-                await self._connect(address, scan_timeout, timeout, deadline - READ_RESERVE_S)
-            session = self.session
-            try:
-                async with asyncio.timeout(max(deadline - self.clock(), READ_RESERVE_S)):
-                    status = await session.read_block(STATUS.address, STATUS.count)
-                    parameters = await session.read_block(PARAMETERS.address, PARAMETERS.count)
-            except TimeoutError:
-                await self.close()
-                raise TransactionTimeout(f"reading took longer than the {budget_s:.0f} s budget") from None
-            except Exception:
-                await self.close()  # the next call starts with a fresh link
-                raise
-            return _results_to_dict(status + parameters)
+            while True:
+                reused = self.session is not None
+                if not reused:
+                    await self._connect(address, scan_timeout, timeout, deadline - READ_RESERVE_S)
+                try:
+                    return await self._read_blocks(deadline, budget_s)
+                except NotConnectedError:
+                    if not reused:
+                        raise
+                    # The link was gone before we noticed: connect again in this call.
+                    logger.info("Lost the connection to %s, connecting again", self.device.address)
+
+    async def _read_blocks(self, deadline: float, budget_s: float) -> dict:
+        session = self.session
+        try:
+            async with asyncio.timeout(max(deadline - self.clock(), READ_RESERVE_S)):
+                status = await session.read_block(STATUS.address, STATUS.count)
+                parameters = await session.read_block(PARAMETERS.address, PARAMETERS.count)
+        except TimeoutError:
+            await self.close()
+            raise TransactionTimeout(f"reading took longer than the {budget_s:.0f} s budget") from None
+        except Exception:
+            await self.close()  # the next call starts with a fresh link
+            raise
+        return _results_to_dict(status + parameters)
 
     async def _connect(self, address: str | None, scan_timeout: float, timeout: float, deadline: float) -> None:
         start = self.clock()
@@ -224,9 +235,10 @@ _exit_hooks_installed = False
 def _install_exit_hooks() -> None:
     """Close the held link when the process ends, so BlueZ does not keep it open.
 
-    atexit does not run when the process is killed by SIGTERM (``systemctl stop``), so SIGTERM
-    is turned into a normal exit, unless the program has a handler of its own. Signal handlers
-    can only be set from the main thread, which is where mqttutil calls ``read_device()``.
+    atexit does not run when the process is killed by SIGTERM (``systemctl stop``), so unless the
+    program has a handler of its own, SIGTERM closes the link first and then ends the process as
+    before. Signal handlers can only be set from the main thread, which is where mqttutil calls
+    ``read_device()``.
     """
     global _exit_hooks_installed
     if _exit_hooks_installed:
@@ -235,9 +247,15 @@ def _install_exit_hooks() -> None:
     atexit.register(_close_held_link)
     try:
         if signal.getsignal(signal.SIGTERM) is signal.SIG_DFL:
-            signal.signal(signal.SIGTERM, lambda signum, _frame: sys.exit(128 + signum))
+            signal.signal(signal.SIGTERM, _on_sigterm)
     except ValueError:  # not the main thread
         pass
+
+
+def _on_sigterm(signum: int, _frame) -> None:
+    _close_held_link()
+    signal.signal(signum, signal.SIG_DFL)
+    os.kill(os.getpid(), signum)
 
 
 def _close_held_link() -> None:

@@ -11,7 +11,7 @@ pytest.importorskip("bleak")
 
 import solarlife.client as client  # noqa: E402
 from fakes import FakeBackend, FakeDevice  # noqa: E402
-from solarlife.errors import ConnectError, TransactionTimeout  # noqa: E402
+from solarlife.errors import ConnectError, NotConnectedError, TransactionTimeout  # noqa: E402
 
 # What read_device() of 0.3.0 (bbe840a) returned for the fake device's registers
 RESULT_0_3 = json.loads((Path(__file__).parent / "client_0.3.0_result.json").read_text())
@@ -209,13 +209,31 @@ def test_held_link_is_closed_at_exit(monkeypatch):
 
 
 def test_exit_hooks_close_the_link_on_exit_and_sigterm(monkeypatch):
-    registered, handlers = [], {}
+    registered, handlers, killed, closed = [], {}, [], []
     monkeypatch.setattr(client, "_exit_hooks_installed", False)
     monkeypatch.setattr(client.atexit, "register", registered.append)
     monkeypatch.setattr(client.signal, "getsignal", lambda signum: client.signal.SIG_DFL)
-    monkeypatch.setattr(client.signal, "signal", lambda signum, handler: handlers.setdefault(signum, handler))
+    monkeypatch.setattr(client.signal, "signal", lambda signum, handler: handlers.__setitem__(signum, handler))
+    monkeypatch.setattr(client.os, "kill", lambda pid, signum: killed.append(signum))
+    monkeypatch.setattr(client, "_close_held_link", lambda: closed.append(True))
     client._install_exit_hooks()
     client._install_exit_hooks()
-    assert registered == [client._close_held_link]
-    with pytest.raises(SystemExit):  # a normal exit, so atexit runs
-        handlers[client.signal.SIGTERM](client.signal.SIGTERM, None)
+    assert len(registered) == 1
+    handlers[client.signal.SIGTERM](client.signal.SIGTERM, None)
+    # the link is closed, then the process ends by SIGTERM as it would have without us
+    assert closed == [True] and killed == [client.signal.SIGTERM]
+    assert handlers[client.signal.SIGTERM] is client.signal.SIG_DFL
+
+
+def test_a_held_link_found_dead_on_write_is_replaced_in_the_same_call():
+    backend = backend_with(AA_BB_CC_DD_EE_01=-60)
+
+    def die_silently():  # BlueZ has not told us yet, but the next write fails
+        async def write(data):
+            raise NotConnectedError("not connected")
+
+        backend.links[0].write = write
+
+    results = reads(held_reader(backend), [ANY, die_silently, ANY])
+    assert results == [RESULT_0_3] * 2
+    assert [c[0] for c in backend.calls] == ["scan", "connect", "scan", "connect"]
