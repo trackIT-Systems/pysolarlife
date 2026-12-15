@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Changed
+
+- The version is set only in `pyproject.toml`; `solarlife.__version__` reads it from the installed package.
+
 ## [1.1.1] - 2026-11-24
 
 ### Fixed

@@ -2,7 +2,7 @@ name: Release
 
 # A release is made by pushing a tag vX.Y.Z (or vX.Y.Z-rc.1 for a pre-release):
 #   git tag -a v1.0.0 -m "1.0.0" && git push origin v1.0.0
-# The tag must match __version__ in src/solarlife/__init__.py and CHANGELOG.md needs a
+# The tag must match `version` in pyproject.toml and CHANGELOG.md needs a
 # section for it; the section becomes the release notes.
 
 on:
@@ -47,9 +47,9 @@ jobs:
           set -euo pipefail
           tag="${GITHUB_REF_NAME}"
           version="${tag#v}"
-          code="$(python -c "import re,pathlib; print(re.search(r'__version__ = \"([^\"]+)\"', pathlib.Path('src/solarlife/__init__.py').read_text()).group(1))")"
+          code="$(python -c "import tomllib; print(tomllib.load(open('pyproject.toml', 'rb'))['project']['version'])")"
           if [ "$version" != "$code" ]; then
-            echo "::error::tag $tag does not match __version__ $code in src/solarlife/__init__.py"
+            echo "::error::tag $tag does not match version $code in pyproject.toml"
             exit 1
           fi
           python - "$version" <<'PY'

@@ -8,7 +8,7 @@ authors = [
   {name = "subDesTagesMitExtraKaese"},
   {name = "Jonas Höchst", email = "hoechst@trackit.systems"}
 ]
-dynamic = ["version"]
+version = "1.1.1"
 description = "Daemon and CLI for reading SolarLife MPPT solar charge controllers over BLE"
 readme = "README.md"
 license = "MIT"
@@ -34,9 +34,6 @@ Repository = "https://github.com/trackIT-Systems/pysolarlife"
 [project.scripts]
 solarlife = "solarlife.cli:main"
 solarlifed = "solarlife.daemon:main"
-
-[tool.setuptools.dynamic]
-version = {attr = "solarlife.__version__"}
 
 [tool.setuptools.packages.find]
 where = ["src"]
